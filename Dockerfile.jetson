@@ -9,7 +9,7 @@
 #
 # bf16 weights do not fit beside the OS in 8 GB; use --weights int8.
 
-FROM nvidia/cuda:13.2.1-devel-ubuntu24.04 AS build
+FROM nvidia/cuda:13.5.0-devel-ubuntu24.04 AS build
 ENV DEBIAN_FRONTEND=noninteractive
 # Ubuntu 24.04 defaults to GCC 13, which lacks <print>; GCC 14 is in the archive.
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -28,7 +28,7 @@ RUN cmake -S . -B /build -G Ninja -DCMAKE_BUILD_TYPE=Release -DUOCR_WITH_CUDA=ON
  && mkdir -p /out && cp /build/uocr-run /out/ \
  && mkdir -p /out/tests && cp /build/*_test /out/tests/
 
-FROM nvidia/cuda:13.2.1-runtime-ubuntu24.04
+FROM nvidia/cuda:13.5.0-runtime-ubuntu24.04
 # The base ships CUDA forward-compat libraries (compat, compat_orin); the Jetson container
 # toolkit's compat hook fails parsing them (panics at container start),
 # and the L4T driver is new enough, so they are removed.

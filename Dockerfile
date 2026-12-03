@@ -1,4 +1,4 @@
-# syntax=docker/dockerfile:1.28
+# syntax=docker/dockerfile:1.29
 # CUDA image (tag latest). Builds the engine with the CUDA backend and the
 # gRPC server, and runs the test suite in the build stage: a failing test
 # fails the image. Tests that need the model weights or a GPU skip (77)
