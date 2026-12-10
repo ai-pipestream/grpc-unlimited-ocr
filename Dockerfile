@@ -14,7 +14,7 @@
 # the image.
 ARG UOCR_CUDA_ARCHITECTURES="87;89"
 
-FROM nvidia/cuda:13.5.0-devel-ubuntu26.04 AS build
+FROM nvidia/cuda:13.5.1-devel-ubuntu26.04 AS build
 ARG UOCR_CUDA_ARCHITECTURES
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -32,7 +32,7 @@ RUN --mount=type=cache,id=grpc-unlimited-ocr-cuda13.5-ubuntu26-grpc1.83.0-${TARG
  && ctest --test-dir /build --output-on-failure \
  && mkdir -p /out && cp /build/uocr-run /build/grpc-unlimited-ocr-server /out/
 
-FROM nvidia/cuda:13.5.0-runtime-ubuntu26.04
+FROM nvidia/cuda:13.5.1-runtime-ubuntu26.04
 ARG UOCR_REVISION=
 LABEL org.opencontainers.image.revision=${UOCR_REVISION}
 COPY --from=build /out/uocr-run /usr/local/bin/uocr-run
