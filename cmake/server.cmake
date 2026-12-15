@@ -44,6 +44,24 @@ else()
     string(APPEND CMAKE_EXE_LINKER_FLAGS " -fsanitize=address")
   endif()
   FetchContent_MakeAvailable(grpc)
+  # IntelLLVM 2025.3 with libstdc++ 14 rejects gRPC's bound member
+  # callbacks in C++23. Check the conversion itself so working toolchains
+  # keep C++23. Only the fetched core libraries compile these callbacks.
+  if(CMAKE_CXX_COMPILER_ID STREQUAL "IntelLLVM")
+    include(CheckCXXSourceCompiles)
+    check_cxx_source_compiles([=[
+      #include <functional>
+      struct Request { void done(bool, int) {} };
+      int main() {
+        Request request;
+        std::function<void(int)> callback = std::bind_front(&Request::done, &request, true);
+        callback(0);
+      }
+    ]=] UOCR_CXX23_BIND_FRONT_WORKS)
+    if(NOT UOCR_CXX23_BIND_FRONT_WORKS)
+      set_property(TARGET grpc grpc_unsecure PROPERTY CXX_STANDARD 20)
+    endif()
+  endif()
   if(UOCR_SANITIZE MATCHES "address")
     set(CMAKE_C_FLAGS "${UOCR_SAVED_C_FLAGS}")
     set(CMAKE_CXX_FLAGS "${UOCR_SAVED_CXX_FLAGS}")
