@@ -79,19 +79,22 @@ jobs:
   intel-build:
     if: github.server_url == 'https://github.com'
     name: Intel native backend (compile only)
+    # Use Ubuntu OpenSSL for this compile job. IntelLLVM was killed compiling
+    # the bundled BoringSSL bcm.cc alongside its upstream test suite.
     runs-on: ubuntu-latest
     container: intel/oneapi-basekit:2025.3.0-0-devel-ubuntu24.04@sha256:f62000b9049c57fc4022d3694360bc8a5c34ffee1e4726b042b1ed701d561d61
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v7
       - name: Install build tools
-        run: apt-get update && apt-get install -y --no-install-recommends cmake ninja-build g++-14
+        run: apt-get update && apt-get install -y --no-install-recommends cmake ninja-build g++-14 libssl-dev
       - name: Configure and compile service and Intel tests
         shell: bash
         run: |
           source /opt/intel/oneapi/setvars.sh --force
           cmake -S . -B build-intel -G Ninja -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_C_COMPILER=icx -DCMAKE_CXX_COMPILER=icpx \
+            -DgRPC_SSL_PROVIDER=package \
             -DUOCR_WITH_INTEL=ON -DUOCR_WITH_SERVER=ON -DUOCR_WERROR=ON
           cmake --build build-intel --parallel 2
       - name: Host numeric rejection guard
