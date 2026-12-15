@@ -1,6 +1,7 @@
 # Jetson image (tag latest-jetson): the CUDA backend built natively on an
-# Orin (sm_87) against CUDA 13.2, the version JetPack 7 / L4T R39 drivers
-# serve. Build it on the Jetson itself; run with the NVIDIA runtime so the
+# Orin (sm_87). Select matching build/runtime bases for the installed JetPack
+# driver using UOCR_JETSON_BUILD_IMAGE and UOCR_JETSON_RUNTIME_IMAGE when needed.
+# Build it on the Jetson itself; run with the NVIDIA runtime so the
 # host's driver libraries are mounted in:
 #
 #   docker build -f Dockerfile.jetson -t grpc-unlimited-ocr:jetson .
@@ -12,7 +13,9 @@
 # INT8 reduces weight storage but does not guarantee that full-model workspace
 # fits on an 8 GB Orin. Qualify against available memory before deployment.
 
-FROM nvidia/cuda:13.2.1-devel-ubuntu24.04 AS build
+ARG UOCR_JETSON_BUILD_IMAGE=nvidia/cuda:13.5.1-devel-ubuntu24.04
+ARG UOCR_JETSON_RUNTIME_IMAGE=nvidia/cuda:13.5.1-runtime-ubuntu24.04
+FROM ${UOCR_JETSON_BUILD_IMAGE} AS build
 ENV DEBIAN_FRONTEND=noninteractive
 # Ubuntu 24.04 defaults to GCC 13, which lacks <print>; GCC 14 is in the archive.
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -33,7 +36,7 @@ RUN case "$BUILD_JOBS" in ''|*[!0-9]*|0) echo 'BUILD_JOBS must be positive' >&2;
  && mkdir -p /out && cp /build/uocr-run /build/grpc-unlimited-ocr-server /out/ \
  && mkdir -p /out/tests && cp /build/*_test /out/tests/
 
-FROM nvidia/cuda:13.2.1-runtime-ubuntu24.04 AS runtime
+FROM ${UOCR_JETSON_RUNTIME_IMAGE} AS runtime
 # The base ships CUDA forward-compat libraries (compat, compat_orin); the Jetson container
 # toolkit's compat hook fails parsing them (panics at container start),
 # and the L4T driver is new enough, so they are removed.
