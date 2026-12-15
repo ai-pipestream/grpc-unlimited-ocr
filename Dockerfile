@@ -26,9 +26,13 @@ COPY . .
 # bump it when gRPC, CUDA, the base image or the toolchain moves.
 ARG TARGETARCH
 ARG BUILD_JOBS=2
+# Archives can restore mtimes older than cached objects. Refresh first-party
+# inputs so this build cannot reuse objects from a different source revision.
 RUN --mount=type=cache,id=grpc-unlimited-ocr-cuda13.5-ubuntu26-grpc1.83.0-${TARGETARCH},target=/build \
     case "$BUILD_JOBS" in ''|*[!0-9]*|0) echo 'BUILD_JOBS must be positive' >&2; exit 1;; esac \
  && test "$BUILD_JOBS" -gt 0 \
+ && find /src/src /src/tests /src/cmake /src/proto -type f -exec touch {} + \
+ && touch /src/CMakeLists.txt \
  && cmake -S . -B /build -G Ninja -DCMAKE_BUILD_TYPE=Release -DUOCR_WITH_CUDA=ON -DUOCR_WERROR=ON \
       "-DCMAKE_CUDA_ARCHITECTURES=${UOCR_CUDA_ARCHITECTURES}" \
  && cmake --build /build --parallel "$BUILD_JOBS" \
