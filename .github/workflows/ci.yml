@@ -24,8 +24,8 @@ jobs:
     name: Build and test (GCC 15, sanitizers)
     runs-on: ubuntu-latest
     container: gcc:15
-    # gRPC builds from source for the server, and a runner starts cold.
-    timeout-minutes: 120
+    # Cold sanitizer builds of gRPC can exceed two hours on shared runners.
+    timeout-minutes: 180
     steps:
       # Forgejo executes JavaScript actions with the container's node binary;
       # gcc:15 does not include it. Use Bun for that compatibility entry point.
@@ -53,8 +53,19 @@ jobs:
         run: apt-get update && apt-get install -y --no-install-recommends cmake ninja-build
       - name: Configure
         run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug -DUOCR_WERROR=ON -DUOCR_SANITIZE=address,undefined
-      - name: Build
-        run: cmake --build build --parallel 2
+      # Build the CLI, server and all CPU test executables. The default
+      # target also builds unused gRPC libraries and upstream test products.
+      - name: Build CLI, server and test executables
+        run: >-
+          cmake --build build --parallel 2 --target
+          uocr-run grpc-unlimited-ocr-server
+          dtype_test safetensors_test architecture_test checkpoint_test
+          ops_test vision_test vision_checkpoint_test page_layout_test
+          router_test logit_policy_test tokenizer_test decoder_test
+          generator_recovery_test image_test golden_test intel_numeric_guard_test
+          block_parser_test block_fuzz_test html_table_test document_fold_test
+          model_document_checks_test lossless_test service_test config_test
+          server_golden_test transport_test server_bounds_test server_model_stream_test
       - name: Test
         run: ctest --test-dir build --output-on-failure
 
