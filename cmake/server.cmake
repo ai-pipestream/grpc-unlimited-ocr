@@ -49,18 +49,24 @@ else()
   # keep C++23. Only the fetched core libraries compile these callbacks.
   if(CMAKE_CXX_COMPILER_ID STREQUAL "IntelLLVM")
     include(CheckCXXSourceCompiles)
-    check_cxx_source_compiles([=[
-      #include <functional>
-      struct Request { void done(bool, int) {} };
-      int main() {
-        Request request;
-        std::function<void(int)> callback = std::bind_front(&Request::done, &request, true);
-        callback(0);
-      }
-    ]=] UOCR_CXX23_BIND_FRONT_WORKS)
-    if(NOT UOCR_CXX23_BIND_FRONT_WORKS)
-      set_property(TARGET grpc grpc_unsecure PROPERTY CXX_STANDARD 20)
-    endif()
+    # Recheck the active headers on every configure, independent of the executable linker.
+    block(SCOPE_FOR VARIABLES)
+      set(CMAKE_TRY_COMPILE_TARGET_TYPE STATIC_LIBRARY)
+      unset(UOCR_CXX23_BIND_FRONT_WORKS CACHE)
+      check_cxx_source_compiles([=[
+        #include <functional>
+        struct Request { void done(bool, int) {} };
+        int main() {
+          Request request;
+          std::function<void(int)> callback = std::bind_front(&Request::done, &request, true);
+          callback(0);
+        }
+      ]=] UOCR_CXX23_BIND_FRONT_WORKS)
+      if(NOT UOCR_CXX23_BIND_FRONT_WORKS)
+        set_property(TARGET grpc grpc_unsecure PROPERTY CXX_STANDARD 20)
+      endif()
+      unset(UOCR_CXX23_BIND_FRONT_WORKS CACHE)
+    endblock()
   endif()
   if(UOCR_SANITIZE MATCHES "address")
     set(CMAKE_C_FLAGS "${UOCR_SAVED_C_FLAGS}")
