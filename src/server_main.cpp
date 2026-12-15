@@ -7,6 +7,8 @@
 #include <signal.h>
 #include <unistd.h>
 
+#include <atomic>
+#include <cerrno>
 #include <chrono>
 #include <cstdio>
 #include <memory>
@@ -27,14 +29,27 @@ namespace {
 // The handler only writes a byte to a pipe: grpc::Server::Shutdown is not
 // async-signal-safe, so a thread does the real shutdown.
 int g_shutdown_pipe[2] = {-1, -1};
+std::atomic<bool> g_engine_failed{false};
 
 void handle_shutdown(int /*signum*/) {
+  const int saved_errno = errno;
   const char one = 1;
-  [[maybe_unused]] const ssize_t n = ::write(g_shutdown_pipe[1], &one, 1);
+  while (::write(g_shutdown_pipe[1], &one, 1) < 0 && errno == EINTR) {}
+  errno = saved_errno;
+}
+
+void engine_failed() noexcept {
+  // Never block the decoding thread on its own RPC completing.
+  g_engine_failed = true;
+  handle_shutdown(0);
 }
 
 void install_shutdown_pipe() {
-  if (::pipe2(g_shutdown_pipe, O_CLOEXEC) != 0) throw std::runtime_error("cannot create the shutdown pipe");
+  // Install before starting any threads. A full pipe already contains a
+  // shutdown request, so neither the signal nor the engine needs to wait.
+  if (::pipe(g_shutdown_pipe) != 0 || ::fcntl(g_shutdown_pipe[0], F_SETFD, FD_CLOEXEC) < 0 ||
+      ::fcntl(g_shutdown_pipe[1], F_SETFD, FD_CLOEXEC) < 0 || ::fcntl(g_shutdown_pipe[1], F_SETFL, O_NONBLOCK) < 0)
+    throw std::runtime_error("cannot create the shutdown pipe");
   struct sigaction action = {};
   action.sa_handler = handle_shutdown;
   ::sigaction(SIGINT, &action, nullptr);
@@ -50,7 +65,7 @@ int main() {
     install_shutdown_pipe();
     const uocr::service::Config config = uocr::service::load_config_from_env();
     const auto t0 = std::chrono::steady_clock::now();
-    const std::unique_ptr<uocr::service::Engine> engine = uocr::service::load_model_engine(config);
+    const auto engine = uocr::service::load_model_engine(config, engine_failed);
     std::println("model loaded from {} on {} ({}) in {:.1f} s", config.models_dir, engine->info().device,
                  config.weight_format, std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
 
@@ -68,7 +83,9 @@ int main() {
     }
     std::thread shutdown_thread([&server] {
       char byte = 0;
-      [[maybe_unused]] const ssize_t n = ::read(g_shutdown_pipe[0], &byte, 1);
+      while (::read(g_shutdown_pipe[0], &byte, 1) < 0 && errno == EINTR) {}
+      if (auto* health = server->GetHealthCheckService()) health->SetServingStatus(false);
+      if (g_engine_failed) std::fputs("Permanent engine failure, shutting down for restart\n", stderr);
       server->Shutdown(std::chrono::system_clock::now() + std::chrono::seconds(10));
     });
     std::println("grpc-unlimited-ocr listening on {} (backend {}, window {} pages, {} document(s) in flight)",
@@ -77,7 +94,7 @@ int main() {
     handle_shutdown(0);
     shutdown_thread.join();
     std::println("documents ok {}, failed {}", service.documents_ok.load(), service.documents_failed.load());
-    return 0;
+    return g_engine_failed ? 1 : 0;
   } catch (const std::exception& error) {
     std::println(stderr, "startup failed: {}", error.what());
     return 1;

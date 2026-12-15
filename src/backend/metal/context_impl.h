@@ -25,6 +25,8 @@ struct Context::Impl {
   // Internal one-shot allocation fault injection for native recovery tests.
   // Negative disables it; production code never sets this field.
   std::int64_t test_allocations_before_failure = -1;
+  bool test_fail_next_completion = false;
+  FailureHandler on_failure = nullptr;
   std::exception_ptr failure;
   Binding binding(const void* ptr) const;
   id<MTLCommandBuffer> commands();

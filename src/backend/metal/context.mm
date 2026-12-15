@@ -23,7 +23,8 @@ DeviceInfo device_info(int index) {
     return {d.name.UTF8String, d.recommendedMaxWorkingSetSize};
   }
 }
-Context::Context(int index, std::size_t cap) : impl_(std::make_unique<Impl>()) {
+Context::Context(int index, std::size_t cap, FailureHandler on_failure) : impl_(std::make_unique<Impl>()) {
+  impl_->on_failure = on_failure;
   @autoreleasepool {
     auto devices = MTLCopyAllDevices();
     if (index < 0 || static_cast<NSUInteger>(index) >= devices.count) throw std::invalid_argument("Metal device index");
@@ -86,8 +87,17 @@ void Context::Impl::finish() {
   allocated -= retired_bytes;
   retired_bytes = 0;
   retired.clear();
-  if (!failure && submitted.status != MTLCommandBufferStatusCompleted) {
-    failure = std::make_exception_ptr(std::runtime_error(submitted.error ? submitted.error.localizedDescription.UTF8String : "Metal execution failed"));
+  const bool injected = std::exchange(test_fail_next_completion, false);
+  if (!failure && (injected || submitted.status != MTLCommandBufferStatusCompleted)) {
+    // A failed buffer may have partially written persistent model state.
+    // Notify here, even if a noexcept cleanup path will swallow the error.
+    NSString* detail = submitted.error.localizedDescription;
+    try {
+      failure = std::make_exception_ptr(std::runtime_error(detail ? detail.UTF8String : "Metal execution failed"));
+    } catch (...) {
+      failure = std::current_exception();
+    }
+    if (on_failure) on_failure();
   }
   if (failure) std::rethrow_exception(failure);
 }
@@ -105,6 +115,7 @@ void dispatch(const Context& ctx, const char* name, std::size_t threads,
     auto& pipeline = p.pipelines[name];
     if (!pipeline) {
       auto function = [p.library newFunctionWithName:@(name)];
+      if (!function) throw std::runtime_error(std::string("Metal kernel not found: ") + name);
       NSError* error = nil;
       pipeline = [p.device newComputePipelineStateWithFunction:function error:&error];
       if (!pipeline) throw std::runtime_error(error ? error.localizedDescription.UTF8String : name);

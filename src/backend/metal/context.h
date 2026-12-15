@@ -15,7 +15,10 @@ DeviceInfo device_info(int index);
 // only transfer/grouping metadata is read by the CPU, never model arithmetic.
 class Context {
  public:
-  explicit Context(int device = 0, std::size_t byte_cap = 12ULL << 30);
+  // Called once after a failed command has drained, even during cleanup.
+  // The context stays unusable. The handler must not re-enter the queue.
+  using FailureHandler = void (*)() noexcept;
+  explicit Context(int device = 0, std::size_t byte_cap = 12ULL << 30, FailureHandler on_failure = nullptr);
   ~Context();
   Context(const Context&) = delete;
   Context& operator=(const Context&) = delete;

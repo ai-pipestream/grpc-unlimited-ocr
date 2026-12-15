@@ -47,8 +47,18 @@ Metal device. The context caps its owned live buffers at the smaller of
 the checkpoint mappings and host tensors are outside that owned-buffer
 accounting. Process RSS must therefore be measured separately.
 
+If a submitted command buffer fails, the context drains its pending work,
+releases retired buffers and refuses further commands. The standalone server
+marks gRPC health NOT_SERVING, starts shutdown with a ten-second grace period
+and exits with status 1. A supervisor must restart it with fresh device state.
+An interrupted RPC may need to be retried. Allocation limits, rejected kernel
+lookups and client cancellations do not trigger this shutdown.
+
 Qualification gates:
 
+- `metal_context_test`: inject a failed completion after real GPU work,
+  check drain and one shutdown notification, reject later commands, and
+  verify recovery from a missing kernel name before submission.
 - `metal_ops_test`: primitive comparisons against the reference, including
   routing masks, page2d RoPE, convolution, attention products and norms.
 - `metal_vision_test`: a small tiled SAM/CLIP model; with `UOCR_MODELS_DIR`,

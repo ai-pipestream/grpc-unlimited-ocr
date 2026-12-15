@@ -59,7 +59,7 @@ WindowFinish window_finish(FinishReason f) {
 
 class ModelEngine final : public Engine {
  public:
-  explicit ModelEngine(const Config& config)
+  ModelEngine(const Config& config, EngineFailureHandler on_failure)
       : config_(config),
         shards_(ShardedWeights::open(std::filesystem::path(config.models_dir) / "model.safetensors.index.json")),
         tokenizer_(Tokenizer::load(std::filesystem::path(config.models_dir) / "tokenizer.json")) {
@@ -67,7 +67,7 @@ class ModelEngine final : public Engine {
     if (!problems.empty()) throw std::runtime_error("the weights do not match the architecture: " + problems.front());
     weights_ = std::make_unique<CheckpointWeights>(shards_);
     page_token_ = static_cast<std::uint32_t>(tokenizer_.special_id("<PAGE>"));
-    build_backend();
+    build_backend(on_failure);
   }
 
   EngineInfo info() const override {
@@ -126,7 +126,7 @@ class ModelEngine final : public Engine {
   }
 
  private:
-  void build_backend() {
+  void build_backend([[maybe_unused]] EngineFailureHandler on_failure) {
     if (config_.backend == "reference") {
       if (config_.weight_format != "fp32") {
         throw std::invalid_argument("the reference backend requires fp32, not " + config_.weight_format);
@@ -159,7 +159,7 @@ class ModelEngine final : public Engine {
     if (config_.backend == "metal") {
       if (config_.weight_format != "bf16") throw std::invalid_argument("Metal requires upstream bf16 weights");
       metal_ = std::make_unique<metal::Context>(static_cast<int>(config_.device_index),
-          config_.device_memory_cap ? config_.device_memory_cap : (12ULL << 30));
+          config_.device_memory_cap ? config_.device_memory_cap : (12ULL << 30), on_failure);
       vision_ = std::make_unique<metal::MetalVisionEncoder>(*metal_, *weights_);
       decoder_ = std::make_unique<metal::MetalDecoder>(*metal_, *weights_);
       device_ = "metal:" + std::to_string(config_.device_index) + " " + metal::device_info(static_cast<int>(config_.device_index)).name;
@@ -201,6 +201,8 @@ class ModelEngine final : public Engine {
 
 }  // namespace
 
-std::unique_ptr<Engine> load_model_engine(const Config& config) { return std::make_unique<ModelEngine>(config); }
+std::unique_ptr<Engine> load_model_engine(const Config& config, EngineFailureHandler on_failure) {
+  return std::make_unique<ModelEngine>(config, on_failure);
+}
 
 }  // namespace uocr::service
