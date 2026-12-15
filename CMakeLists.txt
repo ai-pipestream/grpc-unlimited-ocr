@@ -83,7 +83,7 @@ endif()
 if(BUILD_TESTING)
   foreach(test_name dtype_test safetensors_test architecture_test checkpoint_test ops_test vision_test
                     vision_checkpoint_test page_layout_test router_test logit_policy_test tokenizer_test
-                    decoder_test generator_recovery_test image_test golden_test)
+                    decoder_test generator_recovery_test image_test golden_test intel_numeric_guard_test)
     add_executable(${test_name} tests/${test_name}.cpp)
     target_link_libraries(${test_name} PRIVATE uocr_reference)
     target_include_directories(${test_name} PRIVATE tests)
@@ -147,9 +147,9 @@ if(UOCR_WITH_SERVER)
   include(cmake/server.cmake)
 endif()
 
-# Initial Intel primitive qualification only. No Intel model/service advertised
-# until vision, decoder and real-page gates are implemented and measured.
-option(UOCR_WITH_INTEL "Build native Intel SYCL primitive kernels" OFF)
+# Native Intel model backend. The primitive library remains for independent
+# op-level reference comparisons; production uses uocr_intel_native below.
+option(UOCR_WITH_INTEL "Build the native Intel SYCL model backend" OFF)
 if(UOCR_WITH_INTEL)
   include(CheckCXXCompilerFlag)
   check_cxx_compiler_flag("-fsycl" UOCR_COMPILER_HAS_SYCL)
@@ -208,7 +208,7 @@ if(UOCR_WITH_INTEL AND BUILD_TESTING)
   target_link_libraries(intel_multipage_reference PRIVATE uocr_intel_model)
   target_include_directories(intel_multipage_reference PRIVATE tests)
   target_compile_definitions(intel_multipage_reference PRIVATE UOCR_GOLDENS="${CMAKE_CURRENT_SOURCE_DIR}/tests/goldens")
-  foreach(test_name intel_numeric_guard_test intel_native_ops_test intel_native_vision_test intel_native_decoder_test intel_native_golden_test)
+  foreach(test_name intel_native_ops_test intel_native_vision_test intel_native_decoder_test intel_native_golden_test)
     add_executable(${test_name} tests/${test_name}.cpp)
     target_include_directories(${test_name} PRIVATE tests)
     target_link_libraries(${test_name} PRIVATE uocr_intel_model)

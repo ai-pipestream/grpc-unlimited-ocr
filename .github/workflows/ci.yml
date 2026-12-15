@@ -76,6 +76,52 @@ jobs:
           push: false
           build-args: UOCR_REVISION=${{ github.sha }}
 
+  intel-build:
+    name: Intel native backend (compile only)
+    runs-on: ubuntu-latest
+    container: intel/oneapi-basekit:2025.3.0-0-devel-ubuntu24.04@sha256:f62000b9049c57fc4022d3694360bc8a5c34ffee1e4726b042b1ed701d561d61
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install build tools
+        run: apt-get update && apt-get install -y --no-install-recommends cmake ninja-build g++-14
+      - name: Configure and compile service and Intel tests
+        shell: bash
+        run: |
+          source /opt/intel/oneapi/setvars.sh
+          cmake -S . -B build-intel -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_C_COMPILER=icx -DCMAKE_CXX_COMPILER=icpx \
+            -DUOCR_WITH_INTEL=ON -DUOCR_WITH_SERVER=ON -DUOCR_WERROR=ON
+          cmake --build build-intel --parallel 2
+      - name: Host numeric rejection guard
+        shell: bash
+        run: |
+          source /opt/intel/oneapi/setvars.sh
+          ./build-intel/intel_numeric_guard_test
+      # This is a compiler gate, not Intel hardware qualification. Do not run
+      # device tests here or use their skips as proof of device execution.
+
+  metal-build:
+    name: Metal native backend (compile only)
+    runs-on: macos-15
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+      - name: Require native Apple Silicon
+        run: test "$(uname -m)" = arm64
+      - name: Install native dependencies
+        run: brew install cmake ninja grpc protobuf
+      - name: Configure and compile service and Metal tests
+        run: |
+          cmake -S . -B build-metal -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DUOCR_WITH_METAL=ON -DUOCR_WITH_SERVER=ON -DUOCR_SYSTEM_GRPC=ON \
+            -DUOCR_WERROR=ON -DCMAKE_PREFIX_PATH="$(brew --prefix)"
+          cmake --build build-metal --parallel 2
+      - name: Host numeric rejection guard
+        run: ./build-metal/intel_numeric_guard_test
+      # Hosted Metal builds are not substitutes for the actual M2 model,
+      # typed RPC, cancellation and recovery receipts.
+
   proto:
     name: buf lint and format
     runs-on: ubuntu-latest
