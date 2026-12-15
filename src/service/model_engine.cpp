@@ -169,7 +169,8 @@ class ModelEngine final : public Engine {
 #if UOCR_WITH_INTEL
     if (config_.backend == "intel-gpu") {
       if (config_.weight_format != "bf16") throw std::invalid_argument("Intel native requires bf16 weights");
-      intel_ = std::make_unique<intel_native::Context>(static_cast<int>(config_.device_index), config_.device_memory_cap);
+      intel_ = std::make_unique<intel_native::Context>(static_cast<int>(config_.device_index),
+                                                      config_.device_memory_cap, on_failure);
       vision_ = std::make_unique<intel_native::IntelVisionEncoder>(*intel_, *weights_);
       decoder_ = std::make_unique<intel_native::IntelDecoder>(*intel_, *weights_);
       device_ = intel_->device_name();

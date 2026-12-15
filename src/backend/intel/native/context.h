@@ -21,7 +21,10 @@ DeviceInfo device_info(int index);
 
 class Context {
  public:
-  explicit Context(int device = 0, std::uint64_t memory_cap = 0);
+  // The first failed USM cleanup permanently disables this context and
+  // notifies the server. The handler must not re-enter the queue.
+  using FailureHandler = void (*)() noexcept;
+  explicit Context(int device = 0, std::uint64_t memory_cap = 0, FailureHandler on_failure = nullptr);
   ~Context();
   Context(const Context&) = delete;
   Context& operator=(const Context&) = delete;

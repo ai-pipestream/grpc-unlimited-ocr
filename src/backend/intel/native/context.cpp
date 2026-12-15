@@ -44,7 +44,8 @@ DeviceInfo device_info(int index) {
   auto d = selected(index);
   return {d.get_info<sycl::info::device::name>(), d.get_info<sycl::info::device::global_mem_size>()};
 }
-Context::Context(int index, std::uint64_t cap) : impl_(std::make_unique<Impl>(selected(index))) {
+Context::Context(int index, std::uint64_t cap, FailureHandler on_failure)
+    : impl_(std::make_unique<Impl>(selected(index), on_failure)) {
   const auto total = impl_->queue.get_device().get_info<sycl::info::device::global_mem_size>();
   impl_->cap = cap ? cap : total / 5 * 4;
   if (impl_->cap > total) throw std::invalid_argument("Intel memory cap exceeds device capacity");
@@ -57,7 +58,7 @@ std::uint64_t Context::kernel_submissions() const { return impl_->kernels.load()
 std::uint64_t Context::gemm_submissions() const { return impl_->gemms.load(); }
 void Context::synchronize() const {
   impl_->queue.wait_and_throw();
-  if (impl_->cleanup_failed.load()) throw std::runtime_error("Intel device cleanup failed; context cannot be reused");
+  impl_->cleanup.require_healthy();
 }
 void Context::fail_allocation_after_for_testing(std::int64_t attempts) const {
   if (attempts < -1) throw std::invalid_argument("allocation fault countdown");
@@ -69,7 +70,7 @@ Array::Array(const Context& ctx, DType type, std::int64_t count) : ctx_(&ctx), c
     throw std::invalid_argument("invalid device allocation size");
   const auto bytes = static_cast<std::size_t>(count) * size_of(type);
   auto& impl = ctx.impl();
-  if (impl.cleanup_failed.load()) throw std::runtime_error("Intel device cleanup failed; context cannot be reused");
+  impl.cleanup.require_healthy();
   auto used = impl.allocated.load();
   do {
     if (bytes > impl.cap || used > impl.cap - bytes)
@@ -96,16 +97,8 @@ Array::Array(const Context& ctx, DType type, std::int64_t count) : ctx_(&ctx), c
 Array::~Array() {
   if (data_) {
     auto& impl = ctx_->impl();
-    try {
-      impl.queue.wait();
-      sycl::free(data_, impl.queue);
-      impl.allocated.fetch_sub(static_cast<std::size_t>(count_) * size_of(type_));
-    } catch (...) {
-      // Do not free potentially busy memory or erase its budget charge after
-      // a driver cleanup failure. Allocation failures remain recoverable;
-      // an unhealthy device context fails closed on subsequent use.
-      impl.cleanup_failed.store(true);
-    }
+    impl.cleanup.release([&] { impl.queue.wait(); }, [&] { sycl::free(data_, impl.queue); },
+                         impl.allocated, static_cast<std::size_t>(count_) * size_of(type_));
   }
 }
 Array::Array(Array&& other) noexcept {
