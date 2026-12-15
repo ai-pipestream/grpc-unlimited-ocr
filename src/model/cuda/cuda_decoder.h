@@ -9,6 +9,7 @@
 
 #include <memory>
 #include <optional>
+#include <span>
 #include <vector>
 
 #include "backend/cuda/context.h"
@@ -24,8 +25,11 @@ namespace uocr::cuda {
 
 class CudaDecoder final : public DecoderModel {
  public:
+  // Optional read-only checkpoint bytes must outlive the decoder. The CUDA
+  // graph reads one staged BF16 row instead of a resident vocabulary table.
   CudaDecoder(const Context& ctx, const WeightSource& weights, const DecoderDims& dims = {},
-              RouterParams router = default_router_params(), WeightFormat format = WeightFormat::kBf16);
+              RouterParams router = default_router_params(), WeightFormat format = WeightFormat::kBf16,
+              std::span<const std::byte> mapped_bf16 = {});
 
   Tensor embed(const std::vector<std::int64_t>& ids) const override;
   void reset_request_state() noexcept override;
@@ -88,6 +92,9 @@ class CudaDecoder final : public DecoderModel {
   DecoderDims dims_;
   RouterParams router_;
   PageRope rope_;
+  std::span<const std::byte> mapped_bf16_;
+  std::unique_ptr<PinnedBuffer> row_host_;
+  const std::byte* embedding_row(std::int64_t token) const;
   Array embed_, final_norm_, inv_tok_, inv_page_;
   DeviceWeight lm_head_;
   WeightFormat format_;

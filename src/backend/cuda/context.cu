@@ -113,6 +113,12 @@ void Context::abort_capture() const noexcept {
   }
 }
 
+bool Context::integrated() const {
+  cudaDeviceProp prop{};
+  check(cudaGetDeviceProperties(&prop, impl_->device), "cudaGetDeviceProperties");
+  return prop.integrated != 0;
+}
+
 void Context::require_headroom(std::uint64_t bytes) const {
   // Finish queued frees and release unused pool reservations before admission.
   // Live model and captured-graph allocations remain owned and untouched.
@@ -123,9 +129,7 @@ void Context::require_headroom(std::uint64_t bytes) const {
   const auto info = device_info(impl_->device);
   if (info.free_bytes < bytes)
     throw std::runtime_error("CUDA model has insufficient free workspace headroom");
-  cudaDeviceProp prop{};
-  check(cudaGetDeviceProperties(&prop, impl_->device), "cudaGetDeviceProperties");
-  if (!prop.integrated) return;
+  if (!integrated()) return;
   // Container cgroup v2 mounts expose the effective limit at their root.
   // 'max' and absent files do not impose an additional known limit.
   std::ifstream limit_file("/sys/fs/cgroup/memory.max");

@@ -120,7 +120,7 @@ double rel(const std::vector<float>& a, const std::vector<float>& b) {
 
 }  // namespace
 
-void compare(cuda::WeightFormat format, double tolerance) {
+void compare(cuda::WeightFormat format, double tolerance, bool mapped = false) {
     std::println("weights {}", format == cuda::WeightFormat::kBf16 ? "bf16" : "int8");
     const DecoderDims d = tiny();
     const auto w = weights_for(d);
@@ -133,7 +133,17 @@ void compare(cuda::WeightFormat format, double tolerance) {
     ReferenceDecoder ref(ref_model);
     auto ownership = std::make_shared<cuda::OwnershipTestState>();
     const cuda::Context ctx(0, ownership);
-    cuda::CudaDecoder dev(ctx, w, d, rp, format);
+    std::vector<std::uint16_t> rows;
+    if (mapped) {
+      const auto table = w.get("model.embed_tokens.weight");
+      for (const float v : table.span()) rows.push_back(f32_to_bf16(v));
+      std::println("mapped BF16 embedding rows");
+    }
+    cuda::CudaDecoder dev(ctx, w, d, rp, format, std::as_bytes(std::span(rows)));
+    if (mapped) {
+      require_throws([&] { (void)dev.embed({-1}); }, "negative embedding index");
+      require_throws([&] { (void)dev.embed({d.vocab}); }, "past-end embedding index");
+    }
 
     const auto prompt = build_prompt({12, 12});
     const Tensor embeds = ref.embed(prompt);
@@ -256,5 +266,6 @@ int main() {
     context_ownership();
     compare(cuda::WeightFormat::kBf16, 2e-2);
     compare(cuda::WeightFormat::kInt8, 2e-2);
+    compare(cuda::WeightFormat::kInt8, 2e-2, true);
   });
 }

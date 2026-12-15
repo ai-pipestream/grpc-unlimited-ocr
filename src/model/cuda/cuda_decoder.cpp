@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <format>
 #include <numeric>
 
@@ -31,10 +32,18 @@ Array ids_on_device(const Context& ctx, const std::vector<std::int64_t>& ids) {
 RouterParams CudaDecoder::default_router_params() { return Decoder::default_router(); }
 
 CudaDecoder::CudaDecoder(const Context& ctx, const WeightSource& w, const DecoderDims& dims, RouterParams router,
-                         WeightFormat format)
-    : ctx_(ctx), dims_(dims), router_(router), rope_(dims.head_dim), format_(format) {
+                         WeightFormat format, std::span<const std::byte> mapped_bf16)
+    : ctx_(ctx), dims_(dims), router_(router), rope_(dims.head_dim), mapped_bf16_(mapped_bf16), format_(format) {
   auto weight = [&](const std::string& name) { return device_weight(ctx, w.get(name), format); };
-  embed_ = upload_tensor(ctx, w.get("model.embed_tokens.weight"), DType::kBF16);
+  if (mapped_bf16_.empty()) {
+    embed_ = upload_tensor(ctx, w.get("model.embed_tokens.weight"), DType::kBF16);
+  } else {
+    const auto row_bytes = static_cast<std::size_t>(dims.hidden) * sizeof(std::uint16_t);
+    if (mapped_bf16_.size() != static_cast<std::size_t>(dims.vocab) * row_bytes)
+      throw std::invalid_argument("unexpected mapped BF16 embedding size");
+    embed_ = Array(ctx, DType::kBF16, dims.hidden);
+    row_host_ = std::make_unique<PinnedBuffer>(row_bytes);
+  }
   final_norm_ = vector(ctx, w, "model.norm.weight");
   lm_head_ = weight("lm_head.weight");
   inv_tok_ = f32(ctx, static_cast<std::int64_t>(rope_.inv_tok().size()));
@@ -83,8 +92,27 @@ CudaDecoder::ExpertStack CudaDecoder::stack_experts(const Context& ctx, const We
                      stacked_weight(ctx, w, names("down_proj"), format), dims.expert_ffn};
 }
 
+const std::byte* CudaDecoder::embedding_row(std::int64_t token) const {
+  if (token < 0 || token >= dims_.vocab) throw std::out_of_range("embedding token outside vocabulary");
+  return mapped_bf16_.data() + static_cast<std::size_t>(token) * row_host_->bytes();
+}
+
 Tensor CudaDecoder::embed(const std::vector<std::int64_t>& ids) const {
   const auto n = static_cast<std::int64_t>(ids.size());
+  if (!mapped_bf16_.empty() && n > 0) {
+    const auto stride = row_host_->bytes();
+    PinnedBuffer host(ids.size() * stride);
+    std::vector<std::int64_t> rows(ids.size());
+    std::iota(rows.begin(), rows.end(), 0);
+    for (std::size_t i = 0; i < ids.size(); ++i)
+      std::memcpy(static_cast<std::byte*>(host.data()) + i * stride, embedding_row(ids[i]), stride);
+    const Array idx = ids_on_device(ctx_, rows);
+    Array table(ctx_, DType::kBF16, n * dims_.hidden);
+    Array out = f32(ctx_, n * dims_.hidden);
+    copy_to_device(ctx_, table.data(), host, host.bytes());
+    gather_rows_bf16(ctx_, table.bf16(), idx.i64(), n, dims_.hidden, out.f32());
+    return Tensor({n, dims_.hidden}, out.download());
+  }
   const Array idx = ids_on_device(ctx_, ids);
   Array out = f32(ctx_, n * dims_.hidden);
   gather_rows_bf16(ctx_, embed_.bf16(), idx.i64(), n, dims_.hidden, out.f32());
@@ -339,6 +367,11 @@ std::vector<float> CudaDecoder::step(std::int64_t token, RopeCoord coord, std::i
     ctx_.begin_capture();
     decode_body();
     graph_ = ctx_.end_capture();
+  }
+  if (row_host_) {
+    std::memcpy(row_host_->data(), embedding_row(token), row_host_->bytes());
+    copy_to_device(ctx_, embed_.data(), *row_host_, row_host_->bytes());
+    token = 0;  // The graph indexes the single row uploaded on this stream.
   }
   *static_cast<StepState*>(state_host_->data()) = StepState{token, pos, coord.tok, coord.page, query_page};
   copy_to_device(ctx_, step_.state.data(), *state_host_, sizeof(StepState));

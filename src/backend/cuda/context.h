@@ -48,6 +48,7 @@ class Context {
   void synchronize() const;
   // Conservative admission check, not an allocation cap or peak guarantee.
   // On integrated GPUs also accounts for the container's shared-memory limit.
+  bool integrated() const;
   void require_headroom(std::uint64_t bytes) const;
   void abort_capture() const noexcept;
   bool capture_active_for_testing() const;

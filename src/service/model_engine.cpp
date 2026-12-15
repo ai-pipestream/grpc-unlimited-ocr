@@ -1,6 +1,7 @@
 #include "service/model_engine.h"
 
 #include <filesystem>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -121,6 +122,11 @@ class ModelEngine final : public Engine {
           prompt = n;
           started(n);
         });
+#if UOCR_WITH_CUDA
+    // The next window encodes its images before prefill can reuse any KV storage.
+    // Release the finished window on devices that share RAM with the host.
+    if (release_cuda_window_) decoder_->reset_request_state();
+#endif
     return {prompt, stopped && result.finish != FinishReason::kEndOfSequence ? WindowFinish::kStopped
                                                                              : window_finish(result.finish)};
   }
@@ -144,9 +150,13 @@ class ModelEngine final : public Engine {
       }
       cuda_ = std::make_unique<cuda::Context>(static_cast<int>(config_.device_index));
       vision_ = std::make_unique<cuda::CudaVisionEncoder>(*cuda_, *weights_);
+      release_cuda_window_ = cuda_->integrated();
+      const auto& embedding = shards_.at("model.embed_tokens.weight");
+      const auto mapped = release_cuda_window_ && embedding.dtype == DType::kBF16
+                              ? embedding.bytes : std::span<const std::byte>{};
       decoder_ = std::make_unique<cuda::CudaDecoder>(
           *cuda_, *weights_, DecoderDims{}, cuda::CudaDecoder::default_router_params(),
-          config_.weight_format == "int8" ? cuda::WeightFormat::kInt8 : cuda::WeightFormat::kBf16);
+          config_.weight_format == "int8" ? cuda::WeightFormat::kInt8 : cuda::WeightFormat::kBf16, mapped);
       // Weight residency alone is insufficient: the observed 4.4 GiB Orin
       // profile exhausted its cgroup on the first image. Refuse readiness
       // without a conservative workspace reserve; this is not a peak bound.
@@ -186,6 +196,7 @@ class ModelEngine final : public Engine {
   std::unique_ptr<CheckpointWeights> weights_;
 #if UOCR_WITH_CUDA
   std::unique_ptr<cuda::Context> cuda_;  // declared before the models: device arrays go first
+  bool release_cuda_window_ = false;
 #endif
 #if UOCR_WITH_METAL
   std::unique_ptr<metal::Context> metal_;
