@@ -77,6 +77,7 @@ jobs:
           build-args: UOCR_REVISION=${{ github.sha }}
 
   intel-build:
+    if: github.server_url == 'https://github.com'
     name: Intel native backend (compile only)
     runs-on: ubuntu-latest
     container: intel/oneapi-basekit:2025.3.0-0-devel-ubuntu24.04@sha256:f62000b9049c57fc4022d3694360bc8a5c34ffee1e4726b042b1ed701d561d61
@@ -102,6 +103,7 @@ jobs:
       # device tests here or use their skips as proof of device execution.
 
   metal-build:
+    if: github.server_url == 'https://github.com'
     name: Metal native backend (compile only)
     runs-on: macos-15
     timeout-minutes: 120
