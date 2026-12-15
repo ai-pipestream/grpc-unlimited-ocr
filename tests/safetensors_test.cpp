@@ -43,7 +43,7 @@ void well_formed_file(const std::filesystem::path& dir) {
   const auto path = dir / "one.safetensors";
   write(path, file_bytes(header, data));
 
-  SafetensorsFile file(path);
+  SafetensorsFile file(path, true);
   require(file.tensors().size() == 2, "two tensors, metadata skipped");
   const TensorInfo* a = file.find("a");
   require(a != nullptr && a->dtype == DType::kBF16 && a->shape == std::vector<std::int64_t>{2, 2}, "a's header");
@@ -52,7 +52,17 @@ void well_formed_file(const std::filesystem::path& dir) {
   require(file.find("c") == nullptr, "absent name");
 
   SafetensorsFile moved(std::move(file));
+  std::filesystem::remove(path);
+  file.finish_upload(true);
+  moved.finish_upload(true);
+  moved.finish_upload(true);
+  require(static_cast<int>(a->bytes[7]) == 19, "mapped span survives cache release and unlink");
   require(moved.find("a")->bytes.data() == a->bytes.data(), "a move keeps the mapping");
+  write(path, file_bytes(header, data));
+  SafetensorsFile assigned(path, true);
+  assigned = SafetensorsFile(path, true);
+  assigned.finish_upload(false);
+  require(static_cast<int>(assigned.find("a")->bytes[0]) == 12, "close without discarding preserves bytes");
 }
 
 void malformed_headers() {
@@ -90,7 +100,10 @@ void sharded(const std::filesystem::path& dir) {
   write(dir / "s1.safetensors", file_bytes(R"({"x":{"dtype":"U8","shape":[2],"data_offsets":[0,2]}})", "ab"));
   write(dir / "s2.safetensors", file_bytes(R"({"y":{"dtype":"U8","shape":[1],"data_offsets":[0,1]}})", "c"));
   write(dir / "index.json", R"({"weight_map":{"x":"s1.safetensors","y":"s2.safetensors"}})");
-  const auto weights = ShardedWeights::open(dir / "index.json");
+  auto weights = ShardedWeights::open(dir / "index.json", true);
+  const auto view = weights.at("x").bytes;
+  weights.finish_upload(true);
+  require(static_cast<char>(view[1]) == 'b', "shard view survives cache release");
   require(weights.tensor_count() == 2 && weights.at("y").bytes.size() == 1, "two shards resolve");
   require_throws([&] { (void)weights.at("z"); }, "absent tensor");
 

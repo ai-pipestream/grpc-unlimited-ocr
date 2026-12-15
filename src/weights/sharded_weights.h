@@ -18,7 +18,9 @@ class ShardedWeights {
   // and checks that each indexed tensor is in the shard the index says and
   // that no shard holds a tensor the index does not list. Throws
   // std::runtime_error naming the first problem.
-  static ShardedWeights open(const std::filesystem::path& index_path);
+  // With defer_close, finish_upload closes the shard descriptors together.
+  static ShardedWeights open(const std::filesystem::path& index_path, bool defer_close = false);
+  void finish_upload(bool discard_pages) noexcept;
 
   // Nullptr when no shard holds the name.
   const TensorInfo* find(const std::string& name) const;

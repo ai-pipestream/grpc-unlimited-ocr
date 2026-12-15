@@ -123,7 +123,7 @@ std::map<std::string, TensorInfo> parse_safetensors_header(std::string_view head
   return tensors;
 }
 
-SafetensorsFile::SafetensorsFile(const std::filesystem::path& path) : path_(path) {
+SafetensorsFile::SafetensorsFile(const std::filesystem::path& path, bool defer_close) : path_(path) {
   const int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
   if (fd < 0) {
     throw std::runtime_error(std::format("{}: cannot open: {}", path.string(), std::strerror(errno)));
@@ -141,9 +141,14 @@ SafetensorsFile::SafetensorsFile(const std::filesystem::path& path) : path_(path
   }
   void* mapped = ::mmap(nullptr, file_size, PROT_READ, MAP_PRIVATE, fd, 0);
   const int map_error = errno;
-  ::close(fd);
   if (mapped == MAP_FAILED) {
+    ::close(fd);
     throw std::runtime_error(std::format("{}: mmap failed: {}", path.string(), std::strerror(map_error)));
+  }
+  if (defer_close) {
+    fd_ = fd;
+  } else {
+    ::close(fd);
   }
   mapping_ = static_cast<const std::byte*>(mapped);
   mapping_size_ = file_size;
@@ -168,6 +173,7 @@ SafetensorsFile::SafetensorsFile(SafetensorsFile&& other) noexcept
     : path_(std::move(other.path_)),
       mapping_(std::exchange(other.mapping_, nullptr)),
       mapping_size_(std::exchange(other.mapping_size_, 0)),
+      fd_(std::exchange(other.fd_, -1)),
       tensors_(std::move(other.tensors_)) {}
 
 SafetensorsFile& SafetensorsFile::operator=(SafetensorsFile&& other) noexcept {
@@ -176,6 +182,7 @@ SafetensorsFile& SafetensorsFile::operator=(SafetensorsFile&& other) noexcept {
     path_ = std::move(other.path_);
     mapping_ = std::exchange(other.mapping_, nullptr);
     mapping_size_ = std::exchange(other.mapping_size_, 0);
+    fd_ = std::exchange(other.fd_, -1);
     tensors_ = std::move(other.tensors_);
   }
   return *this;
@@ -186,7 +193,24 @@ const TensorInfo* SafetensorsFile::find(const std::string& name) const {
   return it == tensors_.end() ? nullptr : &it->second;
 }
 
+void SafetensorsFile::finish_upload([[maybe_unused]] bool discard_pages) noexcept {
+  if (fd_ < 0) return;
+#if defined(__linux__)
+  if (discard_pages) {
+    // Only the original read-only mapping and descriptor. A path may have
+    // changed since open. Advice can be ignored, so admission checks still
+    // use the available memory observed after this call.
+    auto* address = const_cast<std::byte*>(mapping_);
+    (void)::madvise(address, mapping_size_, MADV_RANDOM);
+    (void)::madvise(address, mapping_size_, MADV_DONTNEED);
+    (void)::posix_fadvise(fd_, 0, 0, POSIX_FADV_DONTNEED);
+  }
+#endif
+  ::close(std::exchange(fd_, -1));
+}
+
 void SafetensorsFile::release() noexcept {
+  if (fd_ >= 0) ::close(std::exchange(fd_, -1));
   if (mapping_ != nullptr) {
     ::munmap(const_cast<std::byte*>(mapping_), mapping_size_);
     mapping_ = nullptr;

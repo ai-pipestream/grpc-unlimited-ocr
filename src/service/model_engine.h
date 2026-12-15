@@ -13,7 +13,10 @@ namespace uocr::service {
 
 // Loads the model as `config` says. Throws with the reason when the
 // weights are missing or do not match the architecture, or the backend is
-// not built into this binary.
-std::unique_ptr<Engine> load_model_engine(const Config& config);
+// not built into this binary. The server supplies a shutdown notification
+// for permanent Metal command or Intel cleanup failures. Request errors
+// never trigger it.
+using EngineFailureHandler = void (*)() noexcept;
+std::unique_ptr<Engine> load_model_engine(const Config& config, EngineFailureHandler on_failure = nullptr);
 
 }  // namespace uocr::service

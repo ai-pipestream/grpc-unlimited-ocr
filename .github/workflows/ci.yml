@@ -15,13 +15,17 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   test:
     name: Build and test (GCC 15, sanitizers)
     runs-on: ubuntu-latest
     container: gcc:15
-    # gRPC builds from source for the server, and a runner starts cold.
-    timeout-minutes: 120
+    # Cold sanitizer builds of gRPC can exceed two hours on shared runners.
+    timeout-minutes: 180
     steps:
       # Forgejo executes JavaScript actions with the container's node binary;
       # gcc:15 does not include it. Use Bun for that compatibility entry point.
@@ -49,8 +53,19 @@ jobs:
         run: apt-get update && apt-get install -y --no-install-recommends cmake ninja-build
       - name: Configure
         run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug -DUOCR_WERROR=ON -DUOCR_SANITIZE=address,undefined
-      - name: Build
-        run: cmake --build build
+      # Build the CLI, server and all CPU test executables. The default
+      # target also builds unused gRPC libraries and upstream test products.
+      - name: Build CLI, server and test executables
+        run: >-
+          cmake --build build --parallel 2 --target
+          uocr-run grpc-unlimited-ocr-server
+          dtype_test safetensors_test architecture_test checkpoint_test
+          ops_test vision_test vision_checkpoint_test page_layout_test
+          router_test logit_policy_test tokenizer_test decoder_test
+          generator_recovery_test image_test golden_test intel_numeric_guard_test
+          block_parser_test block_fuzz_test html_table_test document_fold_test
+          model_document_checks_test lossless_test service_test config_test
+          server_golden_test transport_test server_bounds_test server_model_stream_test
       - name: Test
         run: ctest --test-dir build --output-on-failure
 
@@ -71,6 +86,57 @@ jobs:
           sbom: false
           push: false
           build-args: UOCR_REVISION=${{ github.sha }}
+
+  intel-build:
+    if: github.server_url == 'https://github.com'
+    name: Intel native backend (compile only)
+    # Use Ubuntu OpenSSL for this compile job. IntelLLVM was killed compiling
+    # the bundled BoringSSL bcm.cc alongside its upstream test suite.
+    runs-on: ubuntu-latest
+    container: intel/oneapi-basekit:2025.3.0-0-devel-ubuntu24.04@sha256:f62000b9049c57fc4022d3694360bc8a5c34ffee1e4726b042b1ed701d561d61
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install build tools
+        run: apt-get update && apt-get install -y --no-install-recommends cmake ninja-build g++-14 libssl-dev
+      - name: Configure and compile service and Intel tests
+        shell: bash
+        run: |
+          source /opt/intel/oneapi/setvars.sh --force
+          cmake -S . -B build-intel -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_C_COMPILER=icx -DCMAKE_CXX_COMPILER=icpx \
+            -DgRPC_SSL_PROVIDER=package \
+            -DUOCR_WITH_INTEL=ON -DUOCR_WITH_SERVER=ON -DUOCR_WERROR=ON
+          cmake --build build-intel --parallel 2
+      - name: Host numeric rejection guard
+        shell: bash
+        run: |
+          source /opt/intel/oneapi/setvars.sh --force
+          ./build-intel/intel_numeric_guard_test
+      # This is a compiler gate, not Intel hardware qualification. Do not run
+      # device tests here or use their skips as proof of device execution.
+
+  metal-build:
+    if: github.server_url == 'https://github.com'
+    name: Metal native backend (compile only)
+    runs-on: xcode-27
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+      - name: Require native Apple Silicon
+        run: test "$(uname -m)" = arm64
+      - name: Install native dependencies
+        run: brew install cmake ninja grpc protobuf
+      - name: Configure and compile service and Metal tests
+        run: |
+          cmake -S . -B build-metal -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DUOCR_WITH_METAL=ON -DUOCR_WITH_SERVER=ON -DUOCR_SYSTEM_GRPC=ON \
+            -DUOCR_WERROR=ON -DCMAKE_PREFIX_PATH="$(brew --prefix)"
+          cmake --build build-metal --parallel 2
+      - name: Host numeric rejection guard
+        run: ./build-metal/intel_numeric_guard_test
+      # Hosted Metal builds are not substitutes for the actual M2 model,
+      # typed RPC, cancellation and recovery receipts.
 
   proto:
     name: buf lint and format
