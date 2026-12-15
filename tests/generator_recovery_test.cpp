@@ -1,4 +1,6 @@
 #include "check.h"
+#include <limits>
+#include <cmath>
 #include "runtime/generator.h"
 
 using namespace uocr;
@@ -6,7 +8,9 @@ using namespace uocr;
 namespace {
 class FailingDecoder final : public DecoderModel {
  public:
-  enum class Failure { none, embed, prefill, step } failure = Failure::none;
+  enum class Failure { none, embed, prefill, step, corrupt_prefill, corrupt_step } failure = Failure::none;
+  float corrupt_value = 0;
+  bool empty_logits = false;
   mutable bool poisoned = false;
   int resets = 0;
   void reset_request_state() noexcept override { poisoned = false; ++resets; }
@@ -18,10 +22,20 @@ class FailingDecoder final : public DecoderModel {
     require(!poisoned, "previous failed request released its cache");
     if (failure == Failure::prefill) fail();
     std::vector<float> logits(128830, -10.0f);
-    logits[failure == Failure::step ? 3 : 1] = 10.0f;
+    logits[failure == Failure::step || failure == Failure::corrupt_step ? 3 : 1] = 10.0f;
+    if (failure == Failure::corrupt_prefill) {
+      if (empty_logits) return {};
+      logits[0] = corrupt_value;
+    }
     return logits;
   }
   std::vector<float> step(std::int64_t, RopeCoord, std::int64_t, const BlockPages&) override {
+    if (failure == Failure::corrupt_step) {
+      if (empty_logits) return {};
+      std::vector<float> logits(128830, -10.0f);
+      logits[0] = corrupt_value;
+      return logits;
+    }
     fail();
   }
   std::int64_t block_size() const override { return 4; }
@@ -60,6 +74,34 @@ int main() {
       require_throws([&] { generate_from_embeddings(decoder, prompt, embeds, config); }, "injected allocation failure");
       require(decoder.resets == resets + 1 && !decoder.poisoned, "failed inference resets request state once");
       recover();
+    }
+    for (auto failure : {FailingDecoder::Failure::corrupt_prefill, FailingDecoder::Failure::corrupt_step}) {
+      for (const float bad : {std::numeric_limits<float>::quiet_NaN(),
+                              std::numeric_limits<float>::infinity(),
+                              -std::numeric_limits<float>::infinity()}) {
+        for (bool empty : {false, true}) {
+          decoder.failure = failure;
+          decoder.corrupt_value = bad;
+          decoder.empty_logits = empty;
+          const int before = decoder.resets;
+          int emitted = 0;
+          bool rejected = false;
+          try {
+            generate_from_embeddings(decoder, prompt, embeds, config, [&](const GeneratedToken& token) {
+              ++emitted;
+              require(std::isfinite(token.logprob) && std::isfinite(token.model_logprob), "finite published probabilities");
+              return true;
+            });
+          } catch (const std::runtime_error& error) {
+            rejected = std::string(error.what()) == "decoder returned empty or nonfinite logits";
+          }
+          require(rejected, "invalid raw logits rejected by decoder validation");
+          require(emitted == (failure == FailingDecoder::Failure::corrupt_step ? 1 : 0),
+                  "no token from corrupt logits reaches the sink");
+          require(decoder.resets == before + 1, "corrupt logits release request state once");
+          recover();
+        }
+      }
     }
     const int resets = decoder.resets;
     require_throws([&] {

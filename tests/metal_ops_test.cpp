@@ -9,6 +9,7 @@
 #include "backend/metal/ops.h"
 #include "backend/reference/ops.h"
 #include "check.h"
+#include "intel_numeric_checks.h"
 #include "model/attention_plan.h"
 #include "model/block_router.h"
 #include "model/decoder.h"
@@ -252,12 +253,7 @@ int main() {
                        {rp.block_size, rp.local_blocks, rp.top_m, rp.top_k, rp.idx_scale, rp.floor, rp.sigma},
                        dmask.f32());
       const auto got = dmask.download();
-      double worst = 0.0;
-      for (std::size_t i = 0; i < want.size(); ++i) {
-        const bool a = std::isinf(want[i]), b = std::isinf(got[i]);
-        require(a == b, "device routing reads the same keys as the host plan");
-        if (!a) worst = std::max(worst, std::fabs(static_cast<double>(got[i]) - want[i]));
-      }
+      const double worst = intel_testing::mask_absolute_error(got, want);
       expect("route_blocks bias", worst, 1e-5);
     }
   });

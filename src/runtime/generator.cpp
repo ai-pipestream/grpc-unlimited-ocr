@@ -74,6 +74,9 @@ GenerationResult generate_from_embeddings(DecoderModel& decoder, std::vector<std
   if (prefilled) prefilled(result.prompt.size());
   const auto prompt_len = static_cast<std::int64_t>(result.prompt.size());
   for (std::int64_t step = 0; step < config.max_new_tokens; ++step) {
+    if (logits.empty() || !std::ranges::all_of(logits, [](float v) { return std::isfinite(v); })) {
+      throw std::runtime_error("decoder returned empty or nonfinite logits");
+    }
     const std::vector<float> raw = logits;
     const Choice choice = policy.choose(logits, result.tokens);
     const std::int64_t next = choice.token;
