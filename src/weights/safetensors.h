@@ -31,13 +31,18 @@ class SafetensorsFile {
   // every dtype, every shape, and that the data offsets tile the data
   // section exactly (in bounds, no overlap, no gap). Throws
   // std::runtime_error naming the file and the first problem found.
-  explicit SafetensorsFile(const std::filesystem::path& path);
+  // defer_close keeps the original file descriptor until finish_upload or destruction.
+  explicit SafetensorsFile(const std::filesystem::path& path, bool defer_close = false);
   ~SafetensorsFile();
 
   SafetensorsFile(const SafetensorsFile&) = delete;
   SafetensorsFile& operator=(const SafetensorsFile&) = delete;
   SafetensorsFile(SafetensorsFile&& other) noexcept;
   SafetensorsFile& operator=(SafetensorsFile&& other) noexcept;
+
+  // Close the deferred descriptor. Optionally advise that clean pages can be reclaimed.
+  // Existing read-only tensor spans stay valid and can fault their pages back in.
+  void finish_upload(bool discard_pages) noexcept;
 
   const std::filesystem::path& path() const { return path_; }
   const std::map<std::string, TensorInfo>& tensors() const { return tensors_; }
@@ -51,6 +56,7 @@ class SafetensorsFile {
   std::filesystem::path path_;
   const std::byte* mapping_ = nullptr;
   std::size_t mapping_size_ = 0;
+  int fd_ = -1;
   std::map<std::string, TensorInfo> tensors_;
 };
 

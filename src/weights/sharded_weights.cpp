@@ -9,7 +9,7 @@
 
 namespace uocr {
 
-ShardedWeights ShardedWeights::open(const std::filesystem::path& index_path) {
+ShardedWeights ShardedWeights::open(const std::filesystem::path& index_path, bool defer_close) {
   std::ifstream stream(index_path, std::ios::binary);
   if (!stream) {
     throw std::runtime_error(std::format("{}: cannot open the shard index", index_path.string()));
@@ -35,7 +35,7 @@ ShardedWeights ShardedWeights::open(const std::filesystem::path& index_path) {
     expected_shard.emplace(name, file);
     if (!shard_slot.contains(file)) {
       shard_slot.emplace(file, weights.shards_.size());
-      weights.shards_.emplace_back(index_path.parent_path() / file);
+      weights.shards_.emplace_back(index_path.parent_path() / file, defer_close);
     }
   }
 
@@ -58,6 +58,10 @@ ShardedWeights ShardedWeights::open(const std::filesystem::path& index_path) {
     }
   }
   return weights;
+}
+
+void ShardedWeights::finish_upload(bool discard_pages) noexcept {
+  for (auto& shard : shards_) shard.finish_upload(discard_pages);
 }
 
 const TensorInfo* ShardedWeights::find(const std::string& name) const {

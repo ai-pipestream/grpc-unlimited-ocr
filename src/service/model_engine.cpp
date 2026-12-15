@@ -62,7 +62,8 @@ class ModelEngine final : public Engine {
  public:
   ModelEngine(const Config& config, EngineFailureHandler on_failure)
       : config_(config),
-        shards_(ShardedWeights::open(std::filesystem::path(config.models_dir) / "model.safetensors.index.json")),
+        shards_(ShardedWeights::open(std::filesystem::path(config.models_dir) / "model.safetensors.index.json",
+                                     config.backend == "cuda")),
         tokenizer_(Tokenizer::load(std::filesystem::path(config.models_dir) / "tokenizer.json")) {
     const auto problems = check_architecture(unlimited_ocr2_tensors(), shards_);
     if (!problems.empty()) throw std::runtime_error("the weights do not match the architecture: " + problems.front());
@@ -157,6 +158,9 @@ class ModelEngine final : public Engine {
       decoder_ = std::make_unique<cuda::CudaDecoder>(
           *cuda_, *weights_, DecoderDims{}, cuda::CudaDecoder::default_router_params(),
           config_.weight_format == "int8" ? cuda::WeightFormat::kInt8 : cuda::WeightFormat::kBf16, mapped);
+      // Let the driver finish reading weights before releasing the clean file pages.
+      if (release_cuda_window_) cuda_->synchronize();
+      shards_.finish_upload(release_cuda_window_);
       // Weight residency alone is insufficient: the observed 4.4 GiB Orin
       // profile exhausted its cgroup on the first image. Refuse readiness
       // without a conservative workspace reserve; this is not a peak bound.
