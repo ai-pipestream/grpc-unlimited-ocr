@@ -89,7 +89,7 @@ jobs:
       - name: Configure and compile service and Intel tests
         shell: bash
         run: |
-          source /opt/intel/oneapi/setvars.sh
+          source /opt/intel/oneapi/setvars.sh --force
           cmake -S . -B build-intel -G Ninja -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_C_COMPILER=icx -DCMAKE_CXX_COMPILER=icpx \
             -DUOCR_WITH_INTEL=ON -DUOCR_WITH_SERVER=ON -DUOCR_WERROR=ON
@@ -97,7 +97,7 @@ jobs:
       - name: Host numeric rejection guard
         shell: bash
         run: |
-          source /opt/intel/oneapi/setvars.sh
+          source /opt/intel/oneapi/setvars.sh --force
           ./build-intel/intel_numeric_guard_test
       # This is a compiler gate, not Intel hardware qualification. Do not run
       # device tests here or use their skips as proof of device execution.
@@ -105,7 +105,7 @@ jobs:
   metal-build:
     if: github.server_url == 'https://github.com'
     name: Metal native backend (compile only)
-    runs-on: macos-15
+    runs-on: xcode-27
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v7
