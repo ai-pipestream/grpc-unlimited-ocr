@@ -131,6 +131,31 @@ void cancellation() {
   require(!out.events.empty() && !out.events.back().has_complete(), "no trailer after cancellation");
 }
 
+void empty_page_offsets() {
+  service::Config config;
+  config.page_window = 3;
+  FakeEngine engine;
+  engine.windows.resize(2);
+  engine.windows[0].output = simple_page(1) + simple_page(3);
+  engine.windows[1].output = simple_page(4);
+  engine.windows[1].throw_after = 0;
+  service::UnlimitedOcrServiceImpl service(config, engine);
+  auto requests = document(options_request(4));
+  requests[2] = page_request(2, "not an image");
+  const auto out = run(service, requests);
+  require(out.status.ok() && out.events.back().complete().pages_failed() == 2, "two page failures");
+  const auto pages = out.tokens();
+  require(pages.size() == 4 && pages[1].steps_size() == 0 && pages[3].steps_size() == 0,
+          "bad raster and failed inference both emit empty traces");
+  require(pages[0].steps_size() > 0 && pages[2].steps_size() > 0, "both decoded pages survive");
+  std::uint32_t next = 0;
+  for (const auto& page : pages) {
+    require(page.first_step() == next, "empty traces keep the insertion offset between decoded pages");
+    next += static_cast<std::uint32_t>(page.steps_size());
+  }
+  require(next == out.events.back().complete().completion_tokens(), "no missing or duplicated steps");
+}
+
 void failure_codes() {
   service::Config config;
   config.page_window = 1;
@@ -235,6 +260,7 @@ int main() {
     back_pressure();
     cancellation();
     failure_codes();
+    empty_page_offsets();
     one_document_at_a_time();
     over_grpc();
   });
