@@ -703,10 +703,12 @@ and the protocol follows it:
 
 | Block | Document item |
 |---|---|
-| TEXT, ASIDE, ALGORITHM | `TextItem`, label TEXT (ALGORITHM as CODE) |
+| TEXT, ASIDE | `TextItem` with the corresponding TEXT or ASIDE label |
+| ALGORITHM | `CodeItem`, label ALGORITHM |
 | TITLE level 1 | `TitleItem`; level n > 1: `SectionHeaderItem` with level |
 | PAGE_HEADER, PAGE_FOOTER, PAGE_NUMBER | `TextItem` with PAGE_HEADER or PAGE_FOOTER, furniture content layer |
-| IMAGE, FIGURE, SEAL | `PictureItem`, label PICTURE |
+| IMAGE, FIGURE | `PictureItem`, label PICTURE |
+| SEAL | `PictureItem`, label SEAL, with the original spelling in `label_raw` |
 | CHART | `PictureItem`, label CHART |
 | TABLE | `TableItem` with `TableCell` row/column offsets and spans |
 | IMAGE_CAPTION | `TextItem` CAPTION, linked as the picture's caption |

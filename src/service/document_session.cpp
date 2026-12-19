@@ -163,13 +163,14 @@ void DocumentSession::open_next_page(Window& window) {
   for (; window.flushed < at; ++window.flushed) emit_failed_raster(window.pages[window.flushed]);
   window.flushed = at + 1;
   window.open = std::make_unique<Page>(window.pages[at]);
+  // A decode can fail before its first step. Even an empty trace starts
+  // at the current document offset.
+  window.open->tokens.set_first_step(next_step_);
   window.open->first_block = blocks_.size();
 }
 
 bool DocumentSession::on_step(Window& window, const EngineStep& step) {
   if (aborted_ || halted_()) return false;
-  const std::uint32_t index = next_step_++;
-  step_logprobs_.push_back(step.logprob);
   const bool marker = step.token == engine_.page_token();
   // A <PAGE> marker opens the next page; the page's own marker is its
   // first step. Markers past the window's last page stay on that page.
@@ -178,8 +179,10 @@ bool DocumentSession::on_step(Window& window, const EngineStep& step) {
     ++window.cursor;
     open_next_page(window);
   }
+  // Flush intervening failed rasters before counting the new page marker.
+  const std::uint32_t index = next_step_++;
+  step_logprobs_.push_back(step.logprob);
   Page& page = *window.open;
-  if (page.tokens.steps_size() == 0) page.tokens.set_first_step(index);
   v1::TokenStep* out = page.tokens.add_steps();
   out->set_token(step.token);
   out->set_piece(engine_.piece(step.token));

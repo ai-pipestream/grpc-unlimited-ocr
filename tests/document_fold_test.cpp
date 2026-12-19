@@ -82,6 +82,27 @@ void continued_text_and_merge() {
   require(doc.body().children_size() == 2 && doc.body().children(1).ref() == "#/texts/1", "body order");
 }
 
+void specialized_labels() {
+  const auto parsed = parse_pages({
+      "<BLOCK>aside_text[0,0,2,2]<FORK>Note\n<BLOCK>algorithm[0,2,2,4]<FORK>x = 1\n"
+      "<BLOCK>seal[0,4,2,6]<FORK>APPROVED",
+  });
+  const auto check = [](const docv1::Document& doc) {
+    require(doc.texts_size() == 3 && doc.pictures_size() == 1, "aside, listing and seal with child text");
+    const auto& aside = doc.texts(0).text().base();
+    require(aside.label() == docv1::DOC_ITEM_LABEL_ASIDE && aside.text() == "Note", "typed aside");
+    const auto& listing = doc.texts(1).code();
+    require(listing.label() == docv1::DOC_ITEM_LABEL_ALGORITHM && listing.text() == "x = 1", "typed algorithm");
+    const auto& seal = doc.pictures(0);
+    require(seal.label() == docv1::DOC_ITEM_LABEL_SEAL && seal.label_raw() == "seal", "typed seal and spelling");
+    require(seal.children_size() == 1 && seal.children(0).ref() == "#/texts/2" &&
+                doc.texts(2).text().base().text() == "APPROVED",
+            "seal keeps its readable text");
+  };
+  check(output::page_document(input(1), parsed.blocks));
+  check(output::fold_document(input(1), parsed.blocks, parsed.links));
+}
+
 void labels_and_sources() {
   output::DocumentInput in = input(1);
   const std::vector<float> logprobs(64, -0.25f);
@@ -116,6 +137,7 @@ int main() {
   return run_tests([] {
     cross_page_table();
     continued_text_and_merge();
+    specialized_labels();
     labels_and_sources();
   });
 }
