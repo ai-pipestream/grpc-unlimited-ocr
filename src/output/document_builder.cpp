@@ -248,7 +248,7 @@ void DocumentBuilder::add_text_item(const std::vector<const v1::Block*>& group, 
     }
     case v1::BLOCK_KIND_ALGORITHM: {
       docv1::CodeItem* code = item->mutable_code();
-      code->set_label(docv1::DOC_ITEM_LABEL_CODE);
+      code->set_label(docv1::DOC_ITEM_LABEL_ALGORITHM);
       code->set_content_layer(body);
       for (const auto& p : prov) *code->add_prov() = p;
       for (const auto& s : src) *code->add_source() = s;
@@ -269,6 +269,7 @@ void DocumentBuilder::add_text_item(const std::vector<const v1::Block*>& group, 
         case v1::BLOCK_KIND_IMAGE_FOOTNOTE:
         case v1::BLOCK_KIND_PAGE_FOOTNOTE: label = docv1::DOC_ITEM_LABEL_FOOTNOTE; break;
         case v1::BLOCK_KIND_REFERENCE: label = docv1::DOC_ITEM_LABEL_REFERENCE; break;
+        case v1::BLOCK_KIND_ASIDE: label = docv1::DOC_ITEM_LABEL_ASIDE; break;
         default: break;
       }
       const bool furniture = label == docv1::DOC_ITEM_LABEL_PAGE_HEADER || label == docv1::DOC_ITEM_LABEL_PAGE_FOOTER;
@@ -298,11 +299,17 @@ void DocumentBuilder::add_picture_item(const std::vector<const v1::Block*>& grou
   const v1::Block& head = *group.front();
   docv1::PictureItem* picture = doc_.add_pictures();
   const int index = doc_.pictures_size() - 1;
-  picture->set_label(head.kind() == v1::BLOCK_KIND_CHART ? docv1::DOC_ITEM_LABEL_CHART : docv1::DOC_ITEM_LABEL_PICTURE);
+  switch (head.kind()) {
+    case v1::BLOCK_KIND_CHART: picture->set_label(docv1::DOC_ITEM_LABEL_CHART); break;
+    case v1::BLOCK_KIND_SEAL:
+      picture->set_label(docv1::DOC_ITEM_LABEL_SEAL);
+      picture->set_label_raw(head.label_text());
+      break;
+    default: picture->set_label(docv1::DOC_ITEM_LABEL_PICTURE); break;
+  }
   picture->set_content_layer(docv1::CONTENT_LAYER_BODY);
   for (const v1::Block* block : group) *picture->add_prov() = provenance(*block);
   for (const auto& s : sources(group)) *picture->add_source() = s;
-  if (head.kind() == v1::BLOCK_KIND_SEAL) picture->set_label_raw(head.label_text());
   order_.push_back({List::kPicture, index});
   if (pending_page_ == head.page_no()) {
     for (const int caption : pending_captions_) picture->add_captions()->set_ref(ref("texts", caption));
