@@ -70,6 +70,12 @@ planned in design phase P4; they are not implemented in the coordinator yet.
 - Open pull requests are brought together on the `develop` branch to integrate
   and test them. `develop` reaches main only through the approval gate.
 - Reviews stay on each pull request, not on the `develop` branch.
-- No script checks the approval gate in this repository yet. It is met when
-  every pull request on `develop` has two reviews with a `PASS` at its head,
-  posted by different reviewers, and its checks are green.
+- No script checks the approval gate in this repository yet. The gate is for
+  everything that reaches main, from `develop` or straight from a pull
+  request: each pull request has two reviews with a `PASS` at its head, posted
+  by two different reviewers who did not write it, and no `BLOCK` at that
+  head, and its checks are green. A docs-only pull request with `[ci skip]`
+  runs no checks and needs only the reviews. Where another line here says to
+  push or merge to `main`, this gate comes first.
+- A pull request keeps main as its base, and a conflict is fixed on its own
+  branch, where it is reviewed.
