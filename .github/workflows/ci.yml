@@ -9,9 +9,9 @@ name: CI
 #
 # scripts/ci-plan.sh says how much of this a change needs: a pull request into
 # develop and a draft run none of the builds, because each of them compiles
-# gRPC first, and everything runs on develop. A push to main runs none either:
-# its files ran on develop or on the pull request, and no image is published
-# from here.
+# gRPC first, and everything runs on develop. No image is published from here,
+# so a push to main is planned in this file: a merge whose files are those of
+# the branch it merged was built there, and anything else is built now.
 on:
   push:
     branches: [main, develop]
@@ -54,7 +54,15 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           SAME_REPO: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
         shell: bash # With pipefail, so that a plan that fails is not an empty one.
-        run: scripts/ci-plan.sh | tee -a "$GITHUB_OUTPUT"
+        run: |
+          if [ "$EVENT $REF_NAME" != "push $MAIN" ]; then
+            scripts/ci-plan.sh
+          elif git rev-parse --quiet --verify HEAD^2 > /dev/null && git diff --quiet HEAD^2 HEAD; then
+            echo "the merged branch had these files" >&2
+            echo image=false
+          else
+            scripts/ci-plan.sh image "$BEFORE"
+          fi | tee -a "$GITHUB_OUTPUT"
 
   # Every build is under image=, which is false for a change to documentation.
   test:

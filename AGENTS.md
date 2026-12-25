@@ -77,7 +77,11 @@ planned in design phase P4; they are not implemented in the coordinator yet.
   closes its issues, with what proves them done. What is found on the way is
   fixed in the same pull request, not put into a follow-up issue.
 - The long CI does not run on the way into `develop`. `scripts/ci-plan.sh` lists what runs
-  when. Run the tests on your own machine before you call a pull request ready.
+  when, except that its `compile` builds nothing here and that `ci.yml` itself
+  plans a push to main: it builds what is not the merged branch as it was. Run
+  the tests on your own machine before you call a pull request ready.
+- A docs-only pull request with `[ci skip]` runs no checks; the rest of these
+  rules holds for it too.
 - The merged version on `develop` gets two to three review passes, by how
   complex it is, from different reviewers who did not write it. They are posted
   on the pull request from `develop` to main. It is merged with two `PASS`
