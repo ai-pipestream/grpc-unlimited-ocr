@@ -6,21 +6,60 @@ name: CI
 # The CUDA image job compiles the CUDA backend; GPU tests skip on hosted
 # runners and run on a GPU host. The proto job holds the wire contract to
 # buf lint and buf format.
+#
+# scripts/ci-plan.sh says how much of this a change needs: a pull request into
+# develop and a draft run none of the builds, because each of them compiles
+# gRPC first, and everything runs on develop. A push to main runs none either:
+# its files ran on develop or on the pull request, and no image is published
+# from here.
 on:
   push:
-    branches: [main]
+    branches: [main, develop]
   pull_request:
-    branches: [main]
+    # edited: one that is moved to another base needs another plan.
+    types: [opened, synchronize, reopened, ready_for_review, edited]
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  # A newer push replaces the run it supersedes. Not on main.
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      image: ${{ steps.plan.outputs.image }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2 # The plan compares a merge with its parents.
+      - name: Test the plan's script
+        run: scripts/test/ci-plan-test.sh
+      - name: Decide what runs
+        id: plan
+        env:
+          MAIN: main
+          EVENT: ${{ github.event_name }}
+          SERVER_URL: ${{ github.server_url }}
+          REF_NAME: ${{ github.ref_name }}
+          BEFORE: ${{ github.event.before }}
+          DRAFT: ${{ github.event.pull_request.draft }}
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          SAME_REPO: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
+        shell: bash # With pipefail, so that a plan that fails is not an empty one.
+        run: scripts/ci-plan.sh | tee -a "$GITHUB_OUTPUT"
+
+  # Every build is under image=, which is false for a change to documentation.
   test:
+    needs: plan
+    if: ${{ needs.plan.outputs.image == 'true' }}
     name: Build and test (GCC 15, sanitizers)
     runs-on: ubuntu-latest
     container: gcc:15
@@ -70,6 +109,8 @@ jobs:
         run: ctest --test-dir build --output-on-failure
 
   cuda-image:
+    needs: plan
+    if: ${{ needs.plan.outputs.image == 'true' }}
     name: CUDA image (builds the CUDA backend, runs the suite)
     runs-on: ubuntu-latest
     timeout-minutes: 180
@@ -88,7 +129,8 @@ jobs:
           build-args: UOCR_REVISION=${{ github.sha }}
 
   intel-build:
-    if: github.server_url == 'https://github.com'
+    needs: plan
+    if: ${{ needs.plan.outputs.image == 'true' && github.server_url == 'https://github.com' }}
     name: Intel native backend (compile only)
     # Use Ubuntu OpenSSL for this compile job. IntelLLVM was killed compiling
     # the bundled BoringSSL bcm.cc alongside its upstream test suite.
@@ -117,7 +159,8 @@ jobs:
       # device tests here or use their skips as proof of device execution.
 
   metal-build:
-    if: github.server_url == 'https://github.com'
+    needs: plan
+    if: ${{ needs.plan.outputs.image == 'true' && github.server_url == 'https://github.com' }}
     name: Metal native backend (compile only)
     runs-on: xcode-27
     timeout-minutes: 120
