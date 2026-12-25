@@ -11,7 +11,9 @@ name: CI
 # develop and a draft run none of the builds, because each of them compiles
 # gRPC first, and everything runs on develop. No image is published from here,
 # so a push to main is planned in this file: a merge whose files are those of
-# the branch it merged was built there, and anything else is built now.
+# the branch it merged is not built again, because the rules let a branch merge
+# only with green checks. Any other push is built unless it only touches
+# documentation.
 on:
   push:
     branches: [main, develop]
@@ -24,8 +26,10 @@ permissions:
   contents: read
 
 concurrency:
-  # A newer push replaces the run it supersedes. Not on main.
-  group: ${{ github.workflow }}-${{ github.ref }}
+  # A newer push replaces the run it supersedes. Not on main: there each commit
+  # is a group of its own, because a run that waits in a group is dropped when
+  # another one comes, and the next push is only compared with this one.
+  group: ${{ github.workflow }}-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
